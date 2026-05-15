@@ -53,6 +53,10 @@ import {
 import { StatusBar } from "@/modules/statusbar";
 import { MAX_PANES_PER_TAB, useTabs, useWorkspaceCwd } from "@/modules/tabs";
 import {
+  loadWorkspaceSession,
+  saveWorkspaceSession,
+} from "@/modules/tabs/lib/workspaceSession";
+import {
   disposeSession,
   hasLeaf,
   leafIds,
@@ -97,7 +101,29 @@ export default function App() {
     closeActivePane,
     closePaneByLeaf,
     resetWorkspace,
+    restoreSession,
   } = useTabs();
+
+  const [workspaceSessionLoaded, setWorkspaceSessionLoaded] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void loadWorkspaceSession().then((session) => {
+      if (!alive) return;
+      if (session) restoreSession(session);
+      setWorkspaceSessionLoaded(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [restoreSession]);
+
+  useEffect(() => {
+    if (!workspaceSessionLoaded) return;
+    const handle = window.setTimeout(() => {
+      void saveWorkspaceSession(tabs, activeId);
+    }, 200);
+    return () => window.clearTimeout(handle);
+  }, [workspaceSessionLoaded, tabs, activeId]);
 
   // Mirror `tabs` into a ref so callbacks scheduled with `setTimeout`
   // (e.g. cdInNewTab) read the latest pane state instead of a stale closure.

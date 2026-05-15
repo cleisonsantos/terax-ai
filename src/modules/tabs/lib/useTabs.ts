@@ -11,6 +11,10 @@ import {
   type SplitDir,
 } from "@/modules/terminal/lib/panes";
 import { disposeSession } from "@/modules/terminal/lib/useTerminalSession";
+import type {
+  RestorableTab,
+  RestoredWorkspaceSession,
+} from "./workspaceSession";
 
 // Matches the renderer slot pool size — over this we'd evict an active leaf.
 export const MAX_PANES_PER_TAB = 4;
@@ -85,6 +89,26 @@ function titleFromUrl(url: string): string {
   } catch {
     return url || "preview";
   }
+}
+
+function rekeyPaneTree(
+  tree: PaneNode,
+  nextId: () => number,
+  leafMap: Map<number, number>,
+): PaneNode {
+  const id = nextId();
+  if (tree.kind === "leaf") {
+    leafMap.set(tree.id, id);
+    return { kind: "leaf", id, cwd: tree.cwd };
+  }
+  return {
+    kind: "split",
+    id,
+    dir: tree.dir,
+    children: tree.children.map((child) =>
+      rekeyPaneTree(child, nextId, leafMap),
+    ),
+  };
 }
 
 export function useTabs(initial?: Partial<TerminalTab>) {
@@ -548,6 +572,37 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     for (const lid of toDispose) disposeSession(lid);
   }, []);
 
+  const restoreSession = useCallback((session: RestoredWorkspaceSession) => {
+    if (session.tabs.length === 0) return;
+
+    let nextId = nextIdRef.current;
+    const allocateId = () => nextId++;
+    const tabIdMap = new Map<number, number>();
+
+    const tabs = session.tabs.map((tab: RestorableTab): Tab => {
+      const id = allocateId();
+      tabIdMap.set(tab.id, id);
+
+      if (tab.kind === "terminal") {
+        const leafMap = new Map<number, number>();
+        const paneTree = rekeyPaneTree(tab.paneTree, allocateId, leafMap);
+        const leaves = leafIds(paneTree);
+        return {
+          ...tab,
+          id,
+          paneTree,
+          activeLeafId: leafMap.get(tab.activeLeafId) ?? leaves[0],
+        };
+      }
+
+      return { ...tab, id };
+    });
+
+    nextIdRef.current = nextId;
+    setTabs(tabs);
+    setActiveId(tabIdMap.get(session.activeId) ?? tabs[0].id);
+  }, []);
+
   return {
     tabs,
     activeId,
@@ -570,5 +625,6 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     closeActivePane,
     closePaneByLeaf,
     resetWorkspace,
+    restoreSession,
   };
 }
